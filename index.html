@@ -50,7 +50,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 .vi .ac{display:flex;gap:6px;margin-top:8px}.vi .ac button{flex:1;padding:6px}
 .em{grid-column:1/-1;text-align:center;color:var(--mu);padding:36px 10px}
 .ov{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;padding:20px;z-index:9}
-.ov.on{display:flex}.ov .box{width:100%;max-width:380px;margin:0}
+.ov.on{display:flex}.ov .box{width:100%;max-width:380px;margin:0;max-height:92vh;overflow:auto}
 #lk{background:var(--bg);z-index:20;flex-direction:column;text-align:center}
 #lk img{width:96px;border-radius:24px;margin-bottom:12px}
 </style>
@@ -64,6 +64,11 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 <input type="password" id="np" inputmode="numeric" placeholder="PIN baru (angka)" autocomplete="off">
 <div class="row"><button id="sp">Pasang PIN</button><button class="gh" id="rp">Hapus PIN</button></div>
 <p class="msg" id="sm"></p>
+<b style="font-size:.9rem">Google Drive</b>
+<input type="text" id="gid" placeholder="Client ID (...apps.googleusercontent.com)" autocomplete="off">
+<input type="text" id="gkey" placeholder="API Key" autocomplete="off">
+<button class="gh" id="gsv" style="width:100%">Simpan pengaturan Drive</button>
+<p class="msg" id="gm"></p>
 <button class="gh" id="da" style="width:100%;margin-bottom:8px">Hapus aktor terpilih</button>
 <button class="gh" id="cl" style="width:100%">Tutup</button></div></div>
 
@@ -74,6 +79,8 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 <details class="box"><summary>+ Tambah aktor / video</summary><div style="margin-top:12px">
 <div class="row"><input type="text" id="an" placeholder="Nama aktor baru"><button id="aa">Tambah</button></div>
 <select id="as"></select>
+<button class="gh" id="gp" style="width:100%;margin-bottom:8px">☁ Pilih dari Google Drive</button>
+<label class="msg" style="display:block;margin-bottom:10px"><input type="checkbox" id="gsh"> Otomatis atur video terpilih jadi "siapa saja yang punya link" (supaya bisa diputar di semua perangkat)</label>
 <textarea id="vl" rows="3" placeholder="Tempel link video (satu baris satu link)&#10;Boleh juga: Judul | link"></textarea>
 <input type="text" id="vac" list="acl" placeholder="Akun cloud (mis. Drive 1, Mega 2)"><datalist id="acl"></datalist>
 <input type="text" id="vt" placeholder="Judul (opsional, untuk 1 video saja)">
@@ -92,7 +99,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 
 <script>
 const $=i=>document.getElementById(i);
-let S={actors:[],videos:[],pin:null},cur="all",list=[],pid=null,url=null,lastSave=0,defer=null;
+let S={actors:[],videos:[],pin:null,gd:null},cur="all",list=[],pid=null,url=null,lastSave=0,defer=null;
 try{const r=localStorage.getItem("sb1");if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
 const save=()=>{try{localStorage.setItem("sb1",JSON.stringify(S))}catch(e){}};
 const dbp=new Promise((res,rej)=>{try{const r=indexedDB.open("sigmaboy",1);r.onupgradeneeded=()=>r.result.createObjectStore("b");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
@@ -203,8 +210,39 @@ $("av").onclick=async()=>{
   $("vf").value="";$("vt").value="";$("vl").value="";$("av").disabled=false;cur=a;render();
 };
 $("q").oninput=render;$("so").onchange=render;
+/* Google Drive picker */
+const gsc=u=>new Promise((res,rej)=>{const e=document.createElement("script");e.src=u;e.onload=res;e.onerror=()=>rej(new Error("load"));document.head.appendChild(e)});
+let gReady=null;
+function gInit(){if(!gReady)gReady=Promise.all([gsc("https://accounts.google.com/gsi/client"),gsc("https://apis.google.com/js/api.js")]).then(()=>new Promise(r=>gapi.load("picker",r))).catch(e=>{gReady=null;throw e});return gReady}
+const gTok=()=>new Promise((res,rej)=>{google.accounts.oauth2.initTokenClient({client_id:S.gd.id,scope:"https://www.googleapis.com/auth/drive.file",
+  callback:r=>r.error?rej(new Error(r.error)):res(r.access_token),error_callback:e=>rej(new Error(e.type||"auth"))}).requestAccessToken()});
+const gPick=tk=>new Promise(res=>{
+  const p=google.picker,v1=new p.DocsView(p.ViewId.DOCS_VIDEOS),v2=new p.DocsView(p.ViewId.DOCS).setIncludeFolders(true).setMimeTypes("video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v");
+  new p.PickerBuilder().addView(v1).addView(v2).enableFeature(p.Feature.MULTISELECT_ENABLED).setOAuthToken(tk).setDeveloperKey(S.gd.key).setAppId(S.gd.id.split("-")[0])
+   .setCallback(d=>{if(d.action===p.Action.PICKED)res(d.docs);else if(d.action===p.Action.CANCEL)res([])}).build().setVisible(true)});
+$("gsv").onclick=()=>{const i=$("gid").value.trim(),k=$("gkey").value.trim();
+  if(!i||!k){S.gd=null;save();$("gm").textContent="Pengaturan Drive dihapus.";return}
+  if(!/^\d+-.+\.apps\.googleusercontent\.com$/.test(i)){$("gm").textContent="Client ID tidak valid (harus berakhiran .apps.googleusercontent.com).";return}
+  S.gd={id:i,key:k};save();$("gm").textContent="Tersimpan.";gInit().catch(()=>{})};
+$("gp").onclick=async()=>{
+  const a=$("as").value;if(!a)return msg("Tambah aktor dulu.",1);
+  if(!S.gd)return msg("Isi Client ID dan API Key dulu di ⚙ Pengaturan.",1);
+  try{
+    msg("Membuka Google Drive...");await gInit();const tk=await gTok();const docs=await gPick(tk);
+    if(!docs.length){msg("");return}
+    const acc=$("vac").value.trim();let sh=0,fail=0;
+    for(const d of docs){
+      if($("gsh").checked){try{const r=await fetch("https://www.googleapis.com/drive/v3/files/"+d.id+"/permissions?supportsAllDrives=true",{method:"POST",headers:{Authorization:"Bearer "+tk,"Content-Type":"application/json"},body:JSON.stringify({role:"reader",type:"anyone"})});r.ok?sh++:fail++}catch(e){fail++}}
+      S.videos.unshift({id:"v"+Date.now()+Math.random().toString(36).slice(2,6),actor:a,title:d.name.replace(/\.[^.]+$/,""),size:d.sizeBytes||0,fav:false,pos:0,added:Date.now(),
+        thumb:"https://drive.google.com/thumbnail?id="+d.id+"&sz=w320",dur:0,kind:"drive",src:"https://drive.google.com/file/d/"+d.id+"/preview",link:"https://drive.google.com/file/d/"+d.id+"/view",acc:acc});
+    }
+    save();cur=a;render();
+    msg(docs.length+" video ditambahkan."+($("gsh").checked?(fail?" Gagal atur berbagi untuk "+fail+" video (atur manual di Drive).":" Berbagi diatur untuk "+sh+" video."):""),fail);
+  }catch(e){msg("Gagal membuka Drive. Periksa Client ID, API Key, dan pengaturan di Google Cloud.",1)}
+};
+if(S.gd)gInit().catch(()=>{});
 /* pengaturan & PIN */
-$("gs").onclick=()=>{$("si").textContent="PIN: "+(S.pin?"aktif":"belum dipasang");$("st").classList.add("on")};
+$("gs").onclick=()=>{$("gid").value=S.gd?S.gd.id:"";$("gkey").value=S.gd?S.gd.key:"";$("gm").textContent="";$("si").textContent="PIN: "+(S.pin?"aktif":"belum dipasang");$("st").classList.add("on")};
 $("cl").onclick=()=>$("st").classList.remove("on");
 $("sp").onclick=async()=>{const p=$("np").value.trim();if(p.length<4){$("sm").textContent="PIN minimal 4 angka.";return}S.pin=await sha(p);save();$("np").value="";$("sm").textContent="PIN dipasang.";$("si").textContent="PIN: aktif"};
 $("rp").onclick=()=>{S.pin=null;save();$("sm").textContent="PIN dihapus.";$("si").textContent="PIN: belum dipasang"};
