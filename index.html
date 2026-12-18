@@ -69,6 +69,9 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 <input type="text" id="gkey" placeholder="API Key" autocomplete="off">
 <button class="gh" id="gsv" style="width:100%">Simpan pengaturan Drive</button>
 <p class="msg" id="gm"></p>
+<b style="font-size:.9rem">Sinkron antar perangkat</b>
+<p class="msg" id="sy">Belum pernah sinkron.</p>
+<button class="gh" id="sn" style="width:100%;margin-bottom:8px">☁ Sinkron sekarang</button>
 <button class="gh" id="da" style="width:100%;margin-bottom:8px">Hapus aktor terpilih</button>
 <button class="gh" id="cl" style="width:100%">Tutup</button></div></div>
 
@@ -101,7 +104,11 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 const $=i=>document.getElementById(i);
 let S={actors:[],videos:[],pin:null,gd:null},cur="all",list=[],pid=null,url=null,lastSave=0,defer=null;
 try{const r=localStorage.getItem("sb1");if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
-const save=()=>{try{localStorage.setItem("sb1",JSON.stringify(S));return true}catch(e){return false}};
+let snap={},syncT=null;
+const sig=x=>JSON.stringify([x.title,x.name,x.fav,x.pos,x.thumb,x.actor,x.acc,x.dur,x.link,x.src]);
+function stamp(){const n=Date.now();for(const x of S.actors.concat(S.videos)){const g=sig(x);if(snap[x.id]!==g){snap[x.id]=g;x.u=n}}}
+const save=q=>{try{stamp();localStorage.setItem("sb1",JSON.stringify(S));if(!q)sched();return true}catch(e){return false}};
+S.del=S.del||{};for(const x of S.actors.concat(S.videos)){x.u=x.u||x.added||0;snap[x.id]=sig(x)}
 const dbp=new Promise((res,rej)=>{try{const r=indexedDB.open("sigmaboy",1);r.onupgradeneeded=()=>r.result.createObjectStore("b");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
 const tx=(m,f)=>dbp.then(db=>new Promise((res,rej)=>{const t=db.transaction("b",m);const q=f(t.objectStore("b"));t.oncomplete=()=>res(q&&q.result);t.onerror=t.onabort=()=>rej(t.error)}));
 const esc=s=>{const d=document.createElement("div");d.textContent=s;return d.innerHTML};
@@ -170,7 +177,7 @@ async function play(id){
     scrollTo({top:0,behavior:"smooth"});
   }catch(e){alert("Gagal memutar video.")}
 }
-$("v").ontimeupdate=()=>{const n=Date.now();if(n-lastSave<3000||!pid)return;lastSave=n;const v=S.videos.find(x=>x.id===pid);if(v){v.pos=$("v").currentTime;save()}};
+$("v").ontimeupdate=()=>{const n=Date.now();if(n-lastSave<3000||!pid)return;lastSave=n;const v=S.videos.find(x=>x.id===pid);if(v){v.pos=$("v").currentTime;save(1)}};$("v").onpause=()=>sched();
 $("v").onended=()=>{const v=S.videos.find(x=>x.id===pid);if(v){v.pos=0;save()}if($("ap").checked)step(1)};
 function step(d){const i=list.findIndex(x=>x.id===pid);const n=list[i+d];if(n)play(n.id)}
 const tmsg=(t,e)=>{$("tmx").textContent=t;$("tmx").className="msg"+(e?" e":"")};
@@ -193,7 +200,7 @@ $("bk").onclick=()=>sk(-5);$("fw").onclick=()=>sk(5);$("pp2").onclick=()=>{const
 $("sd").onchange=()=>$("v").playbackRate=+$("sd").value;
 addEventListener("keydown",e=>{if(!pid||/INPUT|SELECT/.test(e.target.tagName))return;const v=$("v");
   if(e.key===" "){e.preventDefault();v.paused?v.play():v.pause()}else if(e.key==="ArrowRight")sk(5);else if(e.key==="ArrowLeft")sk(-5)});
-async function del(id){try{await tx("readwrite",s=>s.delete(id))}catch(e){}S.videos=S.videos.filter(v=>v.id!==id);if(pid===id){pid=null;$("v").removeAttribute("src");$("pl").style.display="none"}save();render()}
+async function del(id){try{await tx("readwrite",s=>s.delete(id))}catch(e){}S.videos=S.videos.filter(v=>v.id!==id);S.del[id]=Date.now();if(pid===id){pid=null;$("v").removeAttribute("src");$("pl").style.display="none"}save();render()}
 function meta(f){return new Promise(res=>{
   const u=URL.createObjectURL(f),v=document.createElement("video");let done=false;
   const fin=r=>{if(done)return;done=true;URL.revokeObjectURL(u);res(r)};
@@ -271,6 +278,59 @@ $("gp").onclick=async()=>{
   }catch(e){msg("Gagal membuka Drive. Periksa Client ID, API Key, dan pengaturan di Google Cloud.",1)}
 };
 if(S.gd)gInit().catch(()=>{});
+/* sinkron antar perangkat (file tersembunyi di Google Drive) */
+const SF="sigmaboy-data.json",API="https://www.googleapis.com";
+let sTk=null,sExp=0,syncing=false,lastTry=0;
+const smsg=(t,e)=>{$("sy").textContent=t;$("sy").className="msg"+(e?" e":"")};
+const lastTxt=()=>S.ls?"Terakhir tersinkron: "+new Date(S.ls).toLocaleString("id-ID"):"Belum pernah sinkron.";
+smsg(lastTxt());
+function sGet(){
+  if(sTk&&Date.now()<sExp)return Promise.resolve(sTk);
+  return gInit().then(()=>new Promise((res,rej)=>{google.accounts.oauth2.initTokenClient({client_id:S.gd.id,scope:"https://www.googleapis.com/auth/drive.appdata",
+    callback:r=>r.error?rej(new Error(r.error)):(sTk=r.access_token,sExp=Date.now()+(r.expires_in-120)*1000,res(sTk)),
+    error_callback:e=>rej(new Error(e.type||"auth"))}).requestAccessToken({prompt:""})}));
+}
+function sched(){if(!S.gd||!sTk||Date.now()>=sExp)return;clearTimeout(syncT);syncT=setTimeout(()=>sync(),8000)}
+function mergeIn(r){
+  const d=Object.assign({},r.del||{}),cut=Date.now()-90*864e5;
+  for(const k in S.del)d[k]=Math.max(d[k]||0,S.del[k]);
+  const pick=(loc,rem,isLocal)=>{const m=new Map();
+    for(const x of rem||[])m.set(x.id,x);
+    for(const x of loc){const y=m.get(x.id);if(!y||(x.u||0)>=(y.u||0))m.set(x.id,x)}
+    return[...m.values()].filter(x=>isLocal(x)||!(d[x.id]!==undefined&&d[x.id]>=(x.u||0)))};
+  S.actors=pick(S.actors,r.actors,()=>false).sort((a,b)=>(+a.id.slice(1)||0)-(+b.id.slice(1)||0));
+  S.videos=pick(S.videos,r.videos,x=>!x.kind);
+  for(const k in d)if(d[k]<cut)delete d[k];
+  S.del=d;
+  if(cur!=="all"&&cur!=="fav"&&!S.actors.some(a=>a.id===cur))cur="all";
+  if(pid&&!S.videos.some(v=>v.id===pid)){pid=null;$("v").removeAttribute("src");$("pl").style.display="none"}
+  snap={};for(const x of S.actors.concat(S.videos))snap[x.id]=sig(x);
+}
+async function sync(manual){
+  if(syncing)return;lastTry=Date.now();
+  if(!S.gd){if(manual)smsg("Isi Client ID dan API Key Drive dulu di atas.",1);return}
+  syncing=true;smsg("Menyinkronkan...");
+  try{
+    const H={Authorization:"Bearer "+await sGet()};
+    const lr=await fetch(API+"/drive/v3/files?spaces=appDataFolder&q="+encodeURIComponent("name='"+SF+"'")+"&fields=files(id)",{headers:H});
+    if(!lr.ok)throw new Error("daftar file ("+lr.status+")");
+    const fl=(await lr.json()).files,fid=fl.length?fl[0].id:null;let rt="";
+    if(fid){const dr=await fetch(API+"/drive/v3/files/"+fid+"?alt=media",{headers:H});
+      if(!dr.ok)throw new Error("unduh ("+dr.status+")");rt=await dr.text();
+      try{mergeIn(JSON.parse(rt))}catch(e){throw new Error("data di Drive rusak")}}
+    const body=JSON.stringify({v:1,actors:S.actors,videos:S.videos.filter(v=>v.kind),del:S.del});
+    if(body!==rt){
+      const bd="sbx"+Date.now(),meta=fid?{}:{name:SF,parents:["appDataFolder"]};
+      const mp="--"+bd+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify(meta)+"\r\n--"+bd+"\r\nContent-Type: application/json\r\n\r\n"+body+"\r\n--"+bd+"--";
+      const ur=await fetch(API+"/upload/drive/v3/files"+(fid?"/"+fid:"")+"?uploadType=multipart&fields=id",{method:fid?"PATCH":"POST",headers:Object.assign({"Content-Type":"multipart/related; boundary="+bd},H),body:mp});
+      if(!ur.ok)throw new Error("unggah ("+ur.status+")");
+    }
+    S.ls=Date.now();save(1);render();smsg(lastTxt());
+  }catch(e){smsg("Gagal sinkron: "+e.message+(/auth|popup|access|denied/i.test(e.message)?" — tekan tombol Sinkron sekarang dan izinkan akses.":""),1)}
+  finally{syncing=false}
+}
+$("sn").onclick=()=>sync(true);
+addEventListener("click",()=>{if(S.gd&&!syncing&&!$("lk").classList.contains("on")&&Date.now()-lastTry>10*60000)sync()},true);
 /* pengaturan & PIN */
 $("gs").onclick=()=>{$("gid").value=S.gd?S.gd.id:"";$("gkey").value=S.gd?S.gd.key:"";$("gm").textContent="";$("si").textContent="PIN: "+(S.pin?"aktif":"belum dipasang");$("st").classList.add("on")};
 $("cl").onclick=()=>$("st").classList.remove("on");
@@ -279,7 +339,7 @@ $("rp").onclick=()=>{S.pin=null;save();$("sm").textContent="PIN dihapus.";$("si"
 $("da").onclick=async()=>{const a=S.actors.find(x=>x.id===cur);if(!a){$("sm").textContent="Pilih satu aktor dulu di daftar chip.";return}
   if(!confirm("Hapus aktor \""+a.name+"\" beserta semua videonya?"))return;
   for(const v of S.videos.filter(x=>x.actor===a.id))await del(v.id);
-  S.actors=S.actors.filter(x=>x.id!==a.id);cur="all";save();render();$("st").classList.remove("on")};
+  S.actors=S.actors.filter(x=>x.id!==a.id);S.del[a.id]=Date.now();cur="all";save();render();$("st").classList.remove("on")};
 async function unlock(){const h=await sha($("lp").value);if(h===S.pin){$("lk").classList.remove("on");$("lp").value=""}else{$("lm").textContent="PIN salah";$("lp").value=""}}
 $("lb").onclick=unlock;$("lp").onkeydown=e=>{if(e.key==="Enter")unlock()};
 if(S.pin)$("lk").classList.add("on");
