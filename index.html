@@ -88,7 +88,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 <button id="av">Simpan video</button><div class="msg" id="er"></div></div></details>
 
 <div id="pl"><video id="v" controls playsinline></video><iframe id="fr" allow="autoplay; fullscreen" allowfullscreen></iframe><div id="pt"></div>
-<div class="pc"><button class="gh" id="pv">⏮</button><button class="gh" id="nx">⏭</button>
+<div class="pc"><button class="gh" id="pv">⏮</button><span id="sk" style="display:contents"><button class="gh" id="bk">⏪ 5s</button><button class="gh" id="pp2">⏯</button><button class="gh" id="fw">5s ⏩</button></span><button class="gh" id="nx">⏭</button>
 <label id="lsd">Kecepatan <select id="sd"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
 <label id="lap"><input type="checkbox" id="ap" checked> Putar otomatis berikutnya</label></div></div>
 
@@ -133,24 +133,37 @@ function render(){
   usage();
 }
 async function usage(){try{const e=await navigator.storage.estimate();$("us").textContent="Penyimpanan terpakai: "+sz(e.usage||0)+(e.quota?" dari sekitar "+sz(e.quota):"")}catch(e){}}
+let gTk=null,gExp=0;
+async function gGet(){
+  if(gTk&&Date.now()<gExp)return gTk;
+  await gInit();
+  return new Promise((res,rej)=>{google.accounts.oauth2.initTokenClient({client_id:S.gd.id,scope:"https://www.googleapis.com/auth/drive.file",
+    callback:r=>{if(r.error)rej(new Error(r.error));else{gTk=r.access_token;gExp=Date.now()+(r.expires_in-120)*1000;res(gTk)}},
+    error_callback:e=>rej(new Error(e.type||"auth"))}).requestAccessToken({prompt:""})});
+}
 async function play(id){
   try{
     const v=S.videos.find(x=>x.id===id),vd=$("v"),fr=$("fr");
     if(!v)return;
     if(v.kind==="ext"){window.open(v.link,"_blank","noopener");return}
-    const emb=v.kind==="drive"||v.kind==="mega";
-    let src;
-    if(!emb){
+    let src,nat=false;
+    if(v.kind==="drive"&&S.gd&&navigator.serviceWorker&&navigator.serviceWorker.controller){
+      try{const m=(v.src||"").match(/\/d\/([\w-]+)/);
+        if(m){const tk=await gGet();const c=await caches.open("sb-tok");await c.put("tok",new Response(tk));src=new URL("_drive/"+m[1],location.href).href;nat=true}}catch(e){nat=false}
+    }
+    const emb=(v.kind==="drive"||v.kind==="mega")&&!nat;
+    if(!emb&&!nat){
       if(v.kind==="direct")src=v.src;
       else{const b=await tx("readonly",s=>s.get(id));if(!b){alert("File video tidak ditemukan.");return}
         if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(b);src=url}
     }
     pid=id;$("pl").style.display="block";$("pt").textContent=v.title;
-    fr.style.display=emb?"block":"none";vd.style.display=emb?"none":"block";
-    $("lsd").style.display=$("lap").style.display=emb?"none":"";
-    if(emb){vd.pause();vd.removeAttribute("src");fr.src=v.src}
+    const showEmb=()=>{vd.onerror=null;vd.pause();vd.removeAttribute("src");fr.src=v.src;fr.style.display="block";vd.style.display="none";$("lsd").style.display=$("lap").style.display=$("sk").style.display="none"};
+    if(emb){showEmb()}
     else{
-      fr.removeAttribute("src");vd.src=src;
+      fr.style.display="none";fr.removeAttribute("src");vd.style.display="block";$("lsd").style.display=$("lap").style.display="";$("sk").style.display="contents";
+      vd.onerror=nat?()=>{if(pid===id)showEmb()}:null;
+      vd.src=src;
       vd.onloadedmetadata=()=>{if(!v.dur&&isFinite(vd.duration)){v.dur=vd.duration;save()}if(v.pos>5&&v.pos<vd.duration-5)vd.currentTime=v.pos;vd.playbackRate=+$("sd").value;vd.play().catch(()=>{})};
     }
     scrollTo({top:0,behavior:"smooth"});
@@ -160,9 +173,11 @@ $("v").ontimeupdate=()=>{const n=Date.now();if(n-lastSave<3000||!pid)return;last
 $("v").onended=()=>{const v=S.videos.find(x=>x.id===pid);if(v){v.pos=0;save()}if($("ap").checked)step(1)};
 function step(d){const i=list.findIndex(x=>x.id===pid);const n=list[i+d];if(n)play(n.id)}
 $("nx").onclick=()=>step(1);$("pv").onclick=()=>step(-1);
+const sk=d=>{const v=$("v");if(isFinite(v.duration))v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+d))};
+$("bk").onclick=()=>sk(-5);$("fw").onclick=()=>sk(5);$("pp2").onclick=()=>{const v=$("v");v.paused?v.play().catch(()=>{}):v.pause()};
 $("sd").onchange=()=>$("v").playbackRate=+$("sd").value;
 addEventListener("keydown",e=>{if(!pid||/INPUT|SELECT/.test(e.target.tagName))return;const v=$("v");
-  if(e.key===" "){e.preventDefault();v.paused?v.play():v.pause()}else if(e.key==="ArrowRight")v.currentTime+=10;else if(e.key==="ArrowLeft")v.currentTime-=10});
+  if(e.key===" "){e.preventDefault();v.paused?v.play():v.pause()}else if(e.key==="ArrowRight")sk(5);else if(e.key==="ArrowLeft")sk(-5)});
 async function del(id){try{await tx("readwrite",s=>s.delete(id))}catch(e){}S.videos=S.videos.filter(v=>v.id!==id);if(pid===id){pid=null;$("v").removeAttribute("src");$("pl").style.display="none"}save();render()}
 function meta(f){return new Promise(res=>{
   const u=URL.createObjectURL(f),v=document.createElement("video");let done=false;
@@ -228,7 +243,7 @@ $("gp").onclick=async()=>{
   const a=$("as").value;if(!a)return msg("Tambah aktor dulu.",1);
   if(!S.gd)return msg("Isi Client ID dan API Key dulu di ⚙ Pengaturan.",1);
   try{
-    msg("Membuka Google Drive...");await gInit();const tk=await gTok();const docs=await gPick(tk);
+    msg("Membuka Google Drive...");await gInit();const tk=await gTok();gTk=tk;gExp=Date.now()+50*60000;const docs=await gPick(tk);
     if(!docs.length){msg("");return}
     const acc=$("vac").value.trim();let sh=0,fail=0;
     for(const d of docs){
