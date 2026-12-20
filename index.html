@@ -69,6 +69,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:1
 <input type="text" id="gkey" placeholder="API Key" autocomplete="off">
 <button class="gh" id="gsv" style="width:100%">Simpan pengaturan Drive</button>
 <p class="msg" id="gm"></p>
+<button class="gh" id="gz" style="width:100%;margin-bottom:8px">🔑 Izinkan putar video Drive</button>
 <b style="font-size:.9rem">Sinkron antar perangkat</b>
 <p class="msg" id="sy">Belum pernah sinkron.</p>
 <button class="gh" id="sn" style="width:100%;margin-bottom:8px">☁ Sinkron sekarang</button>
@@ -154,11 +155,11 @@ async function play(id){
     const v=S.videos.find(x=>x.id===id),vd=$("v"),fr=$("fr");
     if(!v)return;
     if(v.kind==="ext"){window.open(v.link,"_blank","noopener");return}
-    let src,nat=false;
+    let src,nat=false,why=S.gd?"":"nogd";
     if(v.kind==="drive"&&S.gd&&navigator.serviceWorker&&navigator.serviceWorker.controller){
       try{const m=(v.src||"").match(/\/d\/([\w-]+)/);
-        if(m){const tk=await gGet();const c=await caches.open("sb-tok");await c.put("tok",new Response(tk));src=new URL("_drive/"+m[1],location.href).href;nat=true}}catch(e){nat=false}
-    }
+        if(m){const tk=await gGet();const c=await caches.open("sb-tok");await c.put("tok",new Response(tk));src=new URL("_drive/"+m[1],location.href).href;nat=true}}catch(e){nat=false;why="tok"}
+    }else if(v.kind==="drive"&&S.gd)why="sw";
     const emb=(v.kind==="drive"||v.kind==="mega")&&!nat;
     if(!emb&&!nat){
       if(v.kind==="direct")src=v.src;
@@ -166,11 +167,11 @@ async function play(id){
         if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(b);src=url}
     }
     pid=id;$("pl").style.display="block";$("pt").textContent=v.title;
-    const showEmb=()=>{vd.onerror=null;vd.pause();vd.removeAttribute("src");fr.src=v.src;fr.style.display="block";vd.style.display="none";$("lsd").style.display=$("lap").style.display=$("sk").style.display="none";$("tb").style.display="none";tmsg("Video ini diputar lewat pemutar Drive, jadi thumbnail tidak bisa diambil. Isi Client ID & API Key Drive di ⚙ supaya video diputar langsung.",1)};
-    if(emb){showEmb()}
+    const showEmb=w=>{vd.onerror=null;vd.pause();vd.removeAttribute("src");fr.src=v.src;fr.style.display="block";vd.style.display="none";$("lsd").style.display=$("lap").style.display=$("sk").style.display="none";$("tb").style.display="none";tmsg("Diputar lewat pemutar Drive, jadi thumbnail tidak bisa diambil. "+({nogd:"Isi Client ID & API Key Drive di ⚙ supaya video diputar langsung.",tok:"Akses Google belum diizinkan di perangkat ini. Buka ⚙, tekan 🔑 Izinkan putar video Drive, lalu putar ulang videonya.",sw:"Aplikasi belum siap. Tutup lalu buka lagi aplikasinya, kemudian putar ulang.",err:"Drive menolak memutar langsung (akses file ditolak atau format tidak didukung browser ini)."}[w]||""),1)};
+    if(emb){showEmb(why)}
     else{
       fr.style.display="none";fr.removeAttribute("src");vd.style.display="block";$("lsd").style.display=$("lap").style.display=$("tb").style.display="";$("sk").style.display="contents";tmsg("");
-      vd.onerror=nat?()=>{if(pid===id)showEmb()}:null;
+      vd.onerror=nat?()=>{if(pid===id)showEmb("err")}:null;
       vd.src=src;
       vd.onloadedmetadata=()=>{if(!v.dur&&isFinite(vd.duration)){v.dur=vd.duration;save()}if(v.pos>5&&v.pos<vd.duration-5)vd.currentTime=v.pos;vd.playbackRate=+$("sd").value;vd.play().catch(()=>{})};
     }
@@ -330,6 +331,8 @@ async function sync(manual){
   finally{syncing=false}
 }
 $("sn").onclick=()=>sync(true);
+$("gz").onclick=async()=>{if(!S.gd){$("gm").textContent="Isi Client ID dan API Key dulu.";return}
+  $("gm").textContent="Meminta izin...";try{await gInit();await gGet();$("gm").textContent="Izin diberikan. Sekarang putar videonya."}catch(e){$("gm").textContent="Gagal: "+e.message+". Cek popup diblokir di browser."}};
 addEventListener("click",()=>{if(S.gd&&!syncing&&!$("lk").classList.contains("on")&&Date.now()-lastTry>10*60000)sync()},true);
 /* pengaturan & PIN */
 $("gs").onclick=()=>{$("gid").value=S.gd?S.gd.id:"";$("gkey").value=S.gd?S.gd.key:"";$("gm").textContent="";$("si").textContent="PIN: "+(S.pin?"aktif":"belum dipasang");$("st").classList.add("on")};
