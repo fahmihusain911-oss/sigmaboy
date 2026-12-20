@@ -12,7 +12,14 @@ self.addEventListener("fetch",e=>{
       if(!t)return new Response("no token",{status:401});
       const h=new Headers({Authorization:"Bearer "+await t.text()});
       const rg=e.request.headers.get("range");if(rg)h.set("Range",rg);
-      return fetch("https://www.googleapis.com/drive/v3/files/"+u.pathname.split("/").pop()+"?alt=media&supportsAllDrives=true",{headers:h});
+      const r=await fetch("https://www.googleapis.com/drive/v3/files/"+u.pathname.split("/").pop()+"?alt=media&supportsAllDrives=true",{headers:h});
+      const ua=self.navigator.userAgent;
+      if(!/AppleWebKit/.test(ua)||/Chrome\/|Edg\//.test(ua)||!r.ok)return r;
+      /* Safari/iPad lebih ketat: bungkus ulang respons agar tipe & range terbaca */
+      const hd=new Headers();["content-range","content-length"].forEach(k=>{const v=r.headers.get(k);if(v)hd.set(k,v)});
+      let ct=r.headers.get("content-type")||"";if(!/^video\//.test(ct))ct="video/mp4";
+      hd.set("Content-Type",ct);hd.set("Accept-Ranges","bytes");
+      return new Response(r.body,{status:r.status,statusText:r.statusText,headers:hd});
     })());
     return;
   }
